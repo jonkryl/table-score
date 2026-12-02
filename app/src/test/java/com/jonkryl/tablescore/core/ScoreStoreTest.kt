@@ -60,6 +60,130 @@ class ScoreStoreTest {
     }
 
     @Test
+    fun signedLowerTargetIsInclusiveAndKeepsTheGameEditableUntilFinished() {
+        val store = store()
+        val players = store.newGame(listOf("A", "B", "C"), rule = WinRule(WinDirection.LOWER, -12)).players
+        assertFalse(store.activeGame!!.hasReachedTarget)
+        store.addPoints(players[0].id, -8)
+        store.addPoints(players[1].id, -11)
+        assertFalse(store.activeGame!!.hasReachedTarget)
+        store.addPoints(players[1].id, -1)
+        assertTrue(store.activeGame!!.hasReachedTarget)
+        assertFalse(store.activeGame!!.isFinished)
+        assertTrue(store.activeGame!!.winnerIds.isEmpty())
+        store.addPoints(players[2].id, -12)
+        assertEquals(listOf(players[1].id, players[2].id), store.activeGame!!.leaderIds)
+        store.finishGame()
+        assertEquals(listOf(players[1].id, players[2].id), store.activeGame!!.winnerIds)
+        val new = store.newGame(listOf("A", "B"), rule = WinRule(WinDirection.HIGHER, 2))
+        store.addPoints(new.players[0].id, 3)
+        assertTrue(store.activeGame!!.hasReachedTarget)
+        store.finishGame()
+        assertEquals(listOf(new.players[0].id), store.activeGame!!.winnerIds)
+    }
+
+    @Test
+    fun rematchPreservesFinishedGameAndStartsWithFreshIdsAndZeroPoints() {
+        val persistence = MemoryPersistence()
+        val store = store(persistence)
+        val first = store.newGame(listOf("Alice", "Bob", "Carol"), rule = WinRule(WinDirection.LOWER, -10))
+        store.renamePlayer(first.players[0].id, "  Aida  ")
+        store.addPoints(first.players[0].id, -11)
+        store.nextRound()
+        store.finishGame()
+        val before = store.state
+        val finished = store.activeGame!!
+
+        val rematch = store.rematch(finished.id)
+        assertNotEquals(finished.id, rematch.id)
+        assertEquals(listOf("Aida", "Bob", "Carol"), rematch.players.map(Player::name))
+        assertTrue(rematch.players.none { current -> finished.players.any { it.id == current.id } })
+        assertEquals(finished.rule, rematch.rule)
+        assertEquals(listOf(1), rematch.rounds.map(Round::number))
+        assertNotEquals(finished.rounds.first().id, rematch.currentRound.id)
+        assertEquals(listOf(0L, 0L, 0L), rematch.totals.values.toList())
+        assertEquals(finished, store.state.games.last())
+        assertTrue(finished.isFinished)
+        assertFalse(rematch.isFinished)
+        val reopened = store(persistence)
+        assertEquals(rematch.id, reopened.activeGame!!.id)
+        assertTrue(reopened.undo())
+        assertEquals(before, reopened.state)
+    }
+
+    @Test
+    fun rematchRejectsAnUnfinishedOriginAndProtectsAnotherActiveGame() {
+        val store = store()
+        val first = store.newGame(listOf("A", "B"))
+        expectThrows<IllegalStateException> { store.rematch(first.id) }
+        store.finishGame()
+        store.newGame(listOf("C", "D"))
+        val before = store.state
+        expectThrows<IllegalStateException> { store.rematch(first.id) }
+        assertEquals(before, store.state)
+        store.rematch(first.id, finishCurrent = true)
+        assertTrue(store.state.games[1].isFinished)
+        assertEquals(before.games.last(), store.state.games.last())
+        assertTrue(store.undo())
+        assertEquals(before, store.state)
+    }
+
+    @Test
+    fun exactAndOnePointCorrectionsPersistAndUndoWithoutTouchingTheCurrentRound() {
+        val persistence = MemoryPersistence()
+        val store = store(persistence)
+        val player = store.newGame(listOf("A", "B"), rule = WinRule(target = 15)).players.first()
+        store.addPoints(player.id, 12)
+        val first = store.activeGame!!.currentRound
+        store.nextRound()
+        store.addPoints(player.id, 1)
+        val current = store.activeGame!!.currentRound
+        assertFalse(store.activeGame!!.hasReachedTarget)
+        store.correctRoundPoints(first.id, player.id, 15)
+        assertEquals(16L, store.activeGame!!.total(player.id))
+        assertTrue(store.activeGame!!.hasReachedTarget)
+        val beforeAdjustment = store.state
+        store.adjustRoundPoints(first.id, player.id, -1)
+        assertEquals(14L, store.activeGame!!.rounds.first().points[player.id])
+        assertEquals(15L, store.activeGame!!.total(player.id))
+        assertEquals(current, store.activeGame!!.currentRound)
+        val reopened = store(persistence)
+        assertEquals(store.state, reopened.state)
+        assertTrue(reopened.undo())
+        assertEquals(beforeAdjustment, reopened.state)
+        assertEquals(current, reopened.activeGame!!.currentRound)
+    }
+
+    @Test
+    fun invalidOrFailedCorrectionsKeepSavedScoresAndUndoIntact() {
+        val persistence = MemoryPersistence()
+        val store = store(persistence)
+        val player = store.newGame(listOf("A", "B")).players.first()
+        store.addPoints(player.id, 2)
+        val first = store.activeGame!!.currentRound
+        store.nextRound()
+        val beforeCurrentPoints = store.state
+        store.addPoints(player.id, 4)
+        val before = store.state
+        val current = store.activeGame!!.currentRound
+        expectThrows<IllegalArgumentException> { store.correctRoundPoints(current.id, player.id, 8) }
+        expectThrows<IllegalArgumentException> { store.adjustRoundPoints(first.id, "missing", 1) }
+        expectThrows<IllegalArgumentException> { store.correctRoundPoints("missing", player.id, 8) }
+        expectThrows<IllegalArgumentException> { store.correctRoundPoints(first.id, player.id, Long.MAX_VALUE) }
+        expectThrows<IllegalArgumentException> { store.adjustRoundPoints(first.id, player.id, Long.MAX_VALUE) }
+        store.correctRoundPoints(first.id, player.id, 2)
+        persistence.failWrites = true
+        expectThrows<IOException> { store.correctRoundPoints(first.id, player.id, 8) }
+        assertEquals(before, store.state)
+        assertEquals(before, store(persistence).state)
+        persistence.failWrites = false
+        assertTrue(store.undo())
+        assertEquals(beforeCurrentPoints, store.state)
+        store.finishGame()
+        expectThrows<IllegalStateException> { store.correctRoundPoints(first.id, player.id, 8) }
+    }
+
+    @Test
     fun aNewGamePreservesFinishedHistoryAndUndoRestoresWinnerBoard() {
         val persistence = MemoryPersistence()
         val store = store(persistence)

@@ -34,7 +34,7 @@
     <string name="next_round">Следующий раунд</string>
     <string name="finish_game">Завершить игру</string>
     <string name="finish_title">Завершить эту игру?</string>
-    <string name="finish_body">Побеждает наибольший итоговый счёт. Результаты останутся в истории. Действие можно отменить.</string>
+    <string name="finish_body">Итог определяется по правилу, выбранному для этой игры. Результаты сохранятся в истории. Действие можно отменить.</string>
     <string name="finish_confirm">Завершить</string>
     <string name="finished">Игра завершена</string>
     <string name="winner">Победитель: %1$s</string>

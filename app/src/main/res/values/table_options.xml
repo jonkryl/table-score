@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="open_table_mode" />
+    <item type="id" name="close_table_mode" />
+    <item type="id" name="table_round_label" />
+    <item type="id" name="win_rule_higher" />
+    <item type="id" name="win_rule_lower" />
+    <item type="id" name="win_rule_target" />
+    <item type="id" name="rematch_button" />
+    <item type="id" name="correct_round_button" />
+    <item type="id" name="correct_exact_value" />
+    <string name="show_table_mode">Large scoreboard</string>
+    <string name="exit_table_mode">Back to scoring</string>
+    <string name="win_rule_title">Winning rule</string>
+    <string name="win_rule_highest">Highest total wins</string>
+    <string name="win_rule_lowest">Lowest total wins</string>
+    <string name="win_rule_target_hint">Target score (optional)</string>
+    <string name="win_rule_with_target">%1$s · Target %2$s</string>
+    <string name="target_reached">Target score reached</string>
+    <string name="target_reached_body">Finish the game now? You can keep scoring if the round is still underway.</string>
+    <string name="rematch">Rematch</string>
+    <string name="rematch_confirm_team">Start a fresh game with these players?\n\n%1$s</string>
+    <string name="rematch_confirm_current">Your current game will be saved in history. Start a rematch with these players?\n\n%1$s</string>
+    <string name="correct_round">Correct a previous round</string>
+    <string name="correction_player">%1$s · %2$s</string>
+    <string name="correct_round_title">Round %1$d · %2$s</string>
+    <string name="correct_exact_value">New points for this round</string>
+</resources>

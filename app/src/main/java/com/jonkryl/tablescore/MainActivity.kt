@@ -1,9 +1,11 @@
 package com.jonkryl.tablescore
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -18,19 +20,27 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.jonkryl.tablescore.ads.BannerController
 import com.jonkryl.tablescore.core.Game
 import com.jonkryl.tablescore.core.Player
+import com.jonkryl.tablescore.core.Round
 import com.jonkryl.tablescore.core.ScoreRepository
+import com.jonkryl.tablescore.core.WinDirection
+import com.jonkryl.tablescore.core.WinRule
 import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
@@ -42,10 +52,17 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var undoButton: Button
+    private lateinit var mainHeader: View
+    private lateinit var privacyButton: View
+    private lateinit var adHost: FrameLayout
+    private var tableMode = false
+    private var tableBack: OnBackInvokedCallback? = null
     private var newGameDialog: AlertDialog? = null
     private var newGameReplacementDialog: AlertDialog? = null
     private var newGameCount: EditText? = null
     private var newGameNames: List<EditText> = emptyList()
+    private var newGameDirection: RadioGroup? = null
+    private var newGameTarget: EditText? = null
     private val scoreTexts = mutableMapOf<String, TextView>()
     private val roundTexts = mutableMapOf<String, TextView>()
     private val ink = Color.rgb(23, 61, 53)
@@ -69,7 +86,8 @@ class MainActivity : Activity() {
         banner = BannerController(this)
         val root = column().apply { setBackgroundColor(ivory) }
         configureInsets(root)
-        root.addView(header(), matchWrap())
+        mainHeader = header()
+        root.addView(mainHeader, matchWrap())
         scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
@@ -78,12 +96,12 @@ class MainActivity : Activity() {
         content = column()
         scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val privacyButton = button(getString(R.string.privacy), R.id.privacy_button, ivory, ink).apply {
+        privacyButton = button(getString(R.string.privacy), R.id.privacy_button, ivory, ink).apply {
             textSize = 12f
             setOnClickListener { banner.showPrivacyChoice() }
         }
         root.addView(privacyButton, matchWrap())
-        val adHost = FrameLayout(this).apply {
+        adHost = FrameLayout(this).apply {
             id = R.id.ad_container
             minimumHeight = dp(64)
             setBackgroundColor(ivory)
@@ -92,16 +110,19 @@ class MainActivity : Activity() {
         }
         root.addView(adHost, matchWrap())
         setContentView(root)
-        render()
+        showTableMode(savedInstanceState?.getBoolean("table_mode") == true)
         banner.attach(adHost)
         savedInstanceState?.getBundle("new_game_draft")?.let { showNewGame(it) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("table_mode", tableMode)
         if (newGameDialog?.isShowing == true) {
             outState.putBundle("new_game_draft", Bundle().apply {
                 putString("count", newGameCount?.text?.toString() ?: "2")
                 putStringArrayList("names", ArrayList(newGameNames.map { it.text.toString() }))
+                putBoolean("lower_wins", newGameDirection?.checkedRadioButtonId == R.id.win_rule_lower)
+                putString("target", newGameTarget?.text?.toString())
                 putBoolean("replacement_confirmation", newGameReplacementDialog?.isShowing == true)
             })
         }
@@ -112,8 +133,31 @@ class MainActivity : Activity() {
         // These windows belong to this Activity; its saved draft contains values, never Views.
         newGameReplacementDialog?.dismiss()
         newGameDialog?.dismiss()
+        if (Build.VERSION.SDK_INT >= 33) tableBack?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
         if (::banner.isInitialized) banner.destroy()
         super.onDestroy()
+    }
+
+    @SuppressLint("GestureBackNavigation") // Android 13 and later use tableBack.
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (tableMode) showTableMode(false) else super.onBackPressed()
+    }
+
+    private fun showTableMode(show: Boolean) {
+        tableMode = show && repository.activeGame != null
+        val mainVisibility = if (tableMode) View.GONE else View.VISIBLE
+        mainHeader.visibility = mainVisibility
+        privacyButton.visibility = mainVisibility
+        adHost.visibility = mainVisibility
+        if (tableMode) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 33) {
+            tableBack?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+            tableBack = if (tableMode) OnBackInvokedCallback { showTableMode(false) } else null
+            tableBack?.let { onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it) }
+        }
+        render(resetScroll = true)
     }
 
     @Suppress("DEPRECATION")
@@ -166,7 +210,11 @@ class MainActivity : Activity() {
         undoButton.isEnabled = repository.canUndo
         undoButton.alpha = if (repository.canUndo) 1f else 0.45f
         val game = repository.activeGame
-        if (game == null) renderEmpty() else renderGame(game)
+        when {
+            game == null -> renderEmpty()
+            tableMode -> renderTable(game)
+            else -> renderGame(game)
+        }
         scroll.post { scroll.scrollTo(0, oldY) }
     }
 
@@ -209,10 +257,19 @@ class MainActivity : Activity() {
         }
         status.addView(share, LinearLayout.LayoutParams(-2, -2))
         content.addView(status)
+        content.addView(text(ruleText(game.rule), 14f, muted).apply {
+            setPadding(dp(2), 0, dp(2), dp(6))
+        }, matchWrap())
+        content.addView(button(getString(R.string.show_table_mode), R.id.open_table_mode, Color.WHITE, ink).apply {
+            setOnClickListener { showTableMode(true) }
+        }, matchWrap().apply { bottomMargin = dp(10) })
         if (game.isFinished) {
             content.addView(text(winnerText(game), 20f, ink, true).apply {
                 background = shape(mint)
                 setPadding(dp(16), dp(16), dp(16), dp(16))
+            }, matchWrap().apply { bottomMargin = dp(12) })
+            content.addView(button(getString(R.string.rematch), R.id.rematch_button, ink, Color.WHITE).apply {
+                setOnClickListener { confirmRematch(game) }
             }, matchWrap().apply { bottomMargin = dp(12) })
         }
         game.players.chunked(2).forEachIndexed { rowIndex, players ->
@@ -244,6 +301,54 @@ class MainActivity : Activity() {
         content.addView(button(getString(R.string.view_rounds), View.NO_ID, ivory, ink).apply {
             setOnClickListener { showGameDetails(repository.activeGame ?: game) }
         }, matchWrap().apply { topMargin = dp(2) })
+    }
+
+    private fun renderTable(game: Game) {
+        val heading = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        heading.addView(text(getString(R.string.round_title, game.currentRound.number), 26f, ink, true).apply {
+            id = R.id.table_round_label
+            if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(button(getString(R.string.exit_table_mode), R.id.close_table_mode, Color.WHITE, ink).apply {
+            textSize = 14f
+            setOnClickListener { showTableMode(false) }
+        }, LinearLayout.LayoutParams(-2, -2))
+        content.addView(heading, matchWrap().apply { bottomMargin = dp(10) })
+        if (game.isFinished) content.addView(text(winnerText(game), 19f, ink, true), matchWrap().apply { bottomMargin = dp(10) })
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val columns = if (landscape && resources.configuration.screenWidthDp >= 600) 4 else 2
+        val totals = game.totals
+        game.players.chunked(columns).forEach { players ->
+            val cards = row()
+            players.forEachIndexed { index, player ->
+                val total = totals.getValue(player.id)
+                val roundPoints = game.currentRound.points.getValue(player.id)
+                cards.addView(column().apply {
+                    background = shape(Color.WHITE, 20f)
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    contentDescription = scoreDescription(game, player)
+                    isFocusable = true
+                    addView(text(player.name, 19f, ink, true).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                    }, matchWrap())
+                    addView(text(getString(R.string.total_score), 11f, muted).apply { gravity = Gravity.CENTER }, matchWrap())
+                    val score = text(total.toString(), 38f, ink, true).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        if (Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(12, 38, 1, 2)
+                    }
+                    addView(score, LinearLayout.LayoutParams(-1, dp(if (landscape) 48 else 68)))
+                    fitLegacyScore(score)
+                    addView(text(getString(R.string.round_points, roundPoints.toString()), 13f, muted).apply {
+                        gravity = Gravity.CENTER
+                    }, matchWrap())
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index < columns - 1) marginEnd = dp(8) })
+            }
+            repeat(columns - players.size) { cards.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            content.addView(cards, matchWrap().apply { bottomMargin = dp(8) })
+        }
     }
 
     private fun playerCard(game: Game, player: Player, index: Int): View = column().apply {
@@ -346,6 +451,28 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
+        form.addView(text(getString(R.string.win_rule_title), 15f, ink, true),
+            matchWrap().apply { topMargin = dp(14) })
+        val direction = RadioGroup(this).apply {
+            addView(RadioButton(context).apply {
+                id = R.id.win_rule_higher
+                setText(R.string.win_rule_highest)
+                minHeight = dp(48)
+            })
+            addView(RadioButton(context).apply {
+                id = R.id.win_rule_lower
+                setText(R.string.win_rule_lowest)
+                minHeight = dp(48)
+            })
+            check(if (savedDraft?.getBoolean("lower_wins") == true) R.id.win_rule_lower else R.id.win_rule_higher)
+        }
+        form.addView(direction, matchWrap())
+        val target = input(savedDraft?.getString("target").orEmpty(), R.id.win_rule_target).apply {
+            hint = getString(R.string.win_rule_target_hint)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            filters = arrayOf(InputFilter.LengthFilter(20))
+        }
+        form.addView(target, matchWrap().apply { topMargin = dp(6) })
         val start = button(getString(R.string.start_game), R.id.start_game_button, ink, Color.WHITE)
         form.addView(start, matchWrap().apply { topMargin = dp(16) })
         val dialog = AlertDialog.Builder(this).setTitle(R.string.new_game)
@@ -353,6 +480,8 @@ class MainActivity : Activity() {
         newGameDialog = dialog
         newGameCount = count
         newGameNames = names
+        newGameDirection = direction
+        newGameTarget = target
         dialog.setOnDismissListener {
             if (newGameDialog === dialog) {
                 newGameReplacementDialog?.dismiss()
@@ -360,6 +489,8 @@ class MainActivity : Activity() {
                 newGameDialog = null
                 newGameCount = null
                 newGameNames = emptyList()
+                newGameDirection = null
+                newGameTarget = null
             }
         }
         fun prepareStart(restoringConfirmation: Boolean = false) {
@@ -374,9 +505,16 @@ class MainActivity : Activity() {
                 names[invalid].error = getString(R.string.invalid_name)
                 return
             }
+            val rawTarget = target.text.toString().trim()
+            val number = rawTarget.toLongOrNull()
+            if (rawTarget.isNotEmpty() && number == null) {
+                target.error = getString(R.string.invalid_points)
+                return
+            }
+            val rule = WinRule(if (direction.checkedRadioButtonId == R.id.win_rule_lower) WinDirection.LOWER else WinDirection.HIGHER, number)
             val createGame = {
                 if (mutate(resetScroll = true) {
-                    repository.newGame(gameNames, finishCurrent = repository.activeGame?.isFinished == false)
+                    repository.newGame(gameNames, finishCurrent = repository.activeGame?.isFinished == false, rule = rule)
                 }) {
                     hideKeyboard(start)
                     dialog.dismiss()
@@ -489,16 +627,31 @@ class MainActivity : Activity() {
     }
 
     private fun showGameDetails(game: Game) {
+        val panel = column().apply { setPadding(dp(20), dp(12), dp(20), dp(12)) }
         val details = text(exportText(game), 16f, ink).apply {
-            setPadding(dp(20), dp(12), dp(20), dp(12))
             setTextIsSelectable(true)
             setLineSpacing(dp(3).toFloat(), 1f)
         }
+        panel.addView(details, matchWrap())
         val dialog = AlertDialog.Builder(this).setTitle(getString(R.string.game_date, date(game.startedAt)))
-            .setView(ScrollView(this).apply { addView(details) })
+            .setView(ScrollView(this).apply { addView(panel) })
             .setPositiveButton(R.string.share) { _, _ -> shareGame(game) }
             .setNegativeButton(R.string.close, null)
             .setNeutralButton(R.string.delete_game, null).create()
+        if (game.isFinished) {
+            panel.addView(button(getString(R.string.rematch), R.id.rematch_button, ink, Color.WHITE).apply {
+                setOnClickListener { confirmRematch(game) { dialog.dismiss() } }
+            }, matchWrap().apply { topMargin = dp(8) })
+        } else if (game.id == repository.activeGame?.id && game.rounds.size > 1) {
+            panel.addView(button(getString(R.string.correct_round), R.id.correct_round_button, mint, ink).apply {
+                setOnClickListener {
+                    chooseRoundToCorrect(game) {
+                        dialog.dismiss()
+                        repository.activeGame?.let(::showGameDetails)
+                    }
+                }
+            }, matchWrap().apply { topMargin = dp(8) })
+        }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 confirm(R.string.delete_title, R.string.delete_body, R.string.delete_confirm) {
@@ -507,6 +660,64 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private fun chooseRoundToCorrect(game: Game, finished: () -> Unit) {
+        val previous = game.rounds.dropLast(1).asReversed()
+        val labels = previous.map { getString(R.string.round_title, it.number) }.toTypedArray()
+        AlertDialog.Builder(this).setTitle(R.string.correct_round).setItems(labels) { _, selection ->
+            val round = previous[selection]
+            val players = game.players.map { getString(R.string.correction_player, it.name, round.points.getValue(it.id).toString()) }
+            AlertDialog.Builder(this).setTitle(getString(R.string.round_title, round.number)).setItems(players.toTypedArray()) { _, index ->
+                editRoundValue(game.players[index], round, finished)
+            }.setNegativeButton(R.string.cancel, null).show()
+        }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun editRoundValue(player: Player, round: Round, finished: () -> Unit) {
+        val form = column().apply { setPadding(dp(20), dp(12), dp(20), dp(12)) }
+        form.addView(text(getString(R.string.correct_exact_value), 15f, ink), matchWrap())
+        val original = round.points.getValue(player.id)
+        val amount = input(original.toString(), R.id.correct_exact_value).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            setSelectAllOnFocus(true)
+            filters = arrayOf(InputFilter.LengthFilter(20))
+        }
+        form.addView(amount, matchWrap())
+        val actions = row()
+        for (delta in listOf(-1L, 1L)) {
+            actions.addView(button(if (delta > 0) "+1" else "−1", View.NO_ID, mint, ink).apply {
+                contentDescription = getString(if (delta > 0) R.string.add_one else R.string.subtract_one, player.name)
+                setOnClickListener {
+                    val entered = amount.text.toString().trim().toLongOrNull()
+                    val changed = entered?.let { runCatching { Math.addExact(it, delta) }.getOrNull() }
+                    if (changed == null) amount.error = getString(R.string.score_out_of_range)
+                    else amount.setText(changed.toString())
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (delta < 0) marginEnd = dp(8) })
+        }
+        form.addView(actions, matchWrap())
+        val dialog = AlertDialog.Builder(this).setTitle(getString(R.string.correct_round_title, round.number, player.name))
+            .setView(form).setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.save, null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val points = amount.text.toString().trim().toLongOrNull()
+            if (points == null) amount.error = getString(R.string.invalid_points)
+            else if (mutate { repository.correctRoundPoints(round.id, player.id, points) }) {
+                hideKeyboard(amount)
+                dialog.dismiss()
+                finished()
+            }
+        }
+    }
+
+    private fun confirmRematch(game: Game, finished: () -> Unit = {}) {
+        val names = game.players.joinToString("\n") { it.name }
+        val text = if (repository.activeGame?.isFinished == false)
+            getString(R.string.rematch_confirm_current, names) else getString(R.string.rematch_confirm_team, names)
+        AlertDialog.Builder(this).setTitle(R.string.rematch).setMessage(text)
+            .setPositiveButton(R.string.start_game) { _, _ ->
+                if (mutate(resetScroll = true) { repository.rematch(game.id, finishCurrent = repository.activeGame?.isFinished == false) }) finished()
+            }.setNegativeButton(R.string.cancel, null).show()
     }
 
     private fun shareGame(game: Game) {
@@ -526,6 +737,7 @@ class MainActivity : Activity() {
         append(getString(R.string.app_name)).append('\n')
         append(date(game.startedAt)).append("\n\n")
         append(if (game.isFinished) winnerText(game) else getString(R.string.live_results)).append('\n')
+        append(ruleText(game.rule)).append('\n')
         game.players.forEach { append(it.name).append(": ").append(game.total(it.id)).append('\n') }
         append('\n').append(getString(R.string.round_history)).append('\n')
         game.rounds.forEach { round ->
@@ -533,6 +745,11 @@ class MainActivity : Activity() {
             append(game.players.joinToString("; ") { "${it.name}: ${round.points[it.id] ?: 0L}" })
             append('\n')
         }
+    }
+
+    private fun ruleText(rule: WinRule): String {
+        val direction = getString(if (rule.direction == WinDirection.HIGHER) R.string.win_rule_highest else R.string.win_rule_lowest)
+        return rule.target?.let { getString(R.string.win_rule_with_target, direction, it.toString()) } ?: direction
     }
 
     private fun winnerText(game: Game): String {
@@ -544,9 +761,15 @@ class MainActivity : Activity() {
         player.name, game.total(player.id).toString(), (game.currentRound.points[player.id] ?: 0L).toString())
 
     private fun mutate(fullRender: Boolean = true, resetScroll: Boolean = false, action: () -> Unit): Boolean {
+        val previous = repository.activeGame
         return try {
             action()
             if (fullRender) render(resetScroll) else refreshScores()
+            val current = repository.activeGame
+            if (previous != null && current != null && previous.id == current.id && !previous.isFinished &&
+                !previous.hasReachedTarget && current.hasReachedTarget && !current.isFinished) {
+                window.decorView.post { offerFinishAtTarget(current.id) }
+            }
             true
         } catch (_: IOException) {
             AlertDialog.Builder(this).setTitle(R.string.operation_failed).setMessage(R.string.save_failed)
@@ -563,6 +786,15 @@ class MainActivity : Activity() {
                 .setMessage(R.string.operation_failed).setPositiveButton(R.string.close, null).show()
             render()
             false
+        }
+    }
+
+    private fun offerFinishAtTarget(gameId: String) {
+        val game = repository.activeGame ?: return
+        if (isFinishing || isDestroyed || game.id != gameId || game.isFinished || !game.hasReachedTarget) return
+        confirm(R.string.target_reached, R.string.target_reached_body, R.string.finish_confirm) {
+            val active = repository.activeGame
+            if (active?.id == gameId && !active.isFinished && active.hasReachedTarget) mutate { repository.finishGame() }
         }
     }
 

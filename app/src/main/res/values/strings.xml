@@ -34,7 +34,7 @@
     <string name="next_round">Next round</string>
     <string name="finish_game">Finish game</string>
     <string name="finish_title">Finish this game?</string>
-    <string name="finish_body">The highest total wins. Results will stay in your history. You can undo this action.</string>
+    <string name="finish_body">The winning rule is the one you selected for this game. Results will stay in your history. You can undo this action.</string>
     <string name="finish_confirm">Finish</string>
     <string name="finished">Game finished</string>
     <string name="winner">Winner: %1$s</string>

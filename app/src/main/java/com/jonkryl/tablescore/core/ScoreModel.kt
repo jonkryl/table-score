@@ -4,12 +4,17 @@ data class Player(val id: String, val name: String)
 
 data class Round(val id: String, val number: Int, val points: Map<String, Long>)
 
+enum class WinDirection { HIGHER, LOWER }
+
+data class WinRule(val direction: WinDirection = WinDirection.HIGHER, val target: Long? = null)
+
 data class Game(
     val id: String,
     val players: List<Player>,
     val rounds: List<Round>,
     val startedAt: Long,
     val finishedAt: Long? = null,
+    val rule: WinRule = WinRule(),
 ) {
     val isFinished: Boolean get() = finishedAt != null
     val currentRound: Round get() = rounds.last()
@@ -20,13 +25,29 @@ data class Game(
         return rounds.fold(0L) { total, round -> Math.addExact(total, round.points[playerId] ?: 0L) }
     }
 
-    val winnerIds: List<String>
+    val leaderIds: List<String>
         get() {
-            if (!isFinished) return emptyList()
             val scores = totals
-            val winningScore = scores.values.maxOrNull() ?: return emptyList()
+            val winningScore = winningScore(scores.values) ?: return emptyList()
             return players.filter { scores[it.id] == winningScore }.map { it.id }
         }
+
+    val winnerIds: List<String> get() = if (isFinished) leaderIds else emptyList()
+
+    val hasReachedTarget: Boolean
+        get() {
+            val target = rule.target ?: return false
+            val leader = winningScore(totals.values) ?: return false
+            return when (rule.direction) {
+                WinDirection.HIGHER -> leader >= target
+                WinDirection.LOWER -> leader <= target
+            }
+        }
+
+    private fun winningScore(scores: Collection<Long>): Long? = when (rule.direction) {
+        WinDirection.HIGHER -> scores.maxOrNull()
+        WinDirection.LOWER -> scores.minOrNull()
+    }
 }
 
 data class AppState(val games: List<Game> = emptyList(), val activeGameId: String? = null) {

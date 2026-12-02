@@ -28,12 +28,12 @@ class ScoreStore(
     val activeGame: Game? get() = state.activeGame
     val canUndo: Boolean get() = snapshot.undoState != null
 
-    fun newGame(names: List<String>, finishCurrent: Boolean = false): Game {
+    fun newGame(names: List<String>, finishCurrent: Boolean = false, rule: WinRule = WinRule()): Game {
         require(names.size in 2..8) { "A game needs 2 to 8 players" }
         check(activeGame?.isFinished != false || finishCurrent) { "Finish the current game first" }
         val players = names.map { Player(newId(), checkedName(it)) }
         val startedAt = now()
-        val game = Game(newId(), players, listOf(emptyRound(players, 1)), startedAt)
+        val game = Game(newId(), players, listOf(emptyRound(players, 1)), startedAt, rule = rule)
         val previousGames = state.games.map { previous ->
             if (finishCurrent && previous.id == state.activeGameId && !previous.isFinished)
                 previous.copy(finishedAt = maxOf(startedAt, previous.startedAt))
@@ -42,6 +42,12 @@ class ScoreStore(
         // Replacing a running game is one saved action, including its history and undo.
         commit(AppState(listOf(game) + previousGames, game.id))
         return game
+    }
+
+    fun rematch(gameId: String, finishCurrent: Boolean = false): Game {
+        val previous = requireNotNull(state.games.firstOrNull { it.id == gameId }) { "Unknown game" }
+        check(previous.isFinished) { "Finish the original game before starting a rematch" }
+        return newGame(previous.players.map(Player::name), finishCurrent, previous.rule)
     }
 
     fun addPoints(playerId: String, delta: Long) {
@@ -58,6 +64,20 @@ class ScoreStore(
         }
         val round = game.currentRound.copy(points = roundPoints + (playerId to next))
         updateGame(game.copy(rounds = game.rounds.dropLast(1) + round))
+    }
+
+    fun correctRoundPoints(roundId: String, playerId: String, points: Long) {
+        changeCompletedRoundPoints(roundId, playerId) { points }
+    }
+
+    fun adjustRoundPoints(roundId: String, playerId: String, delta: Long) {
+        changeCompletedRoundPoints(roundId, playerId) { current ->
+            try {
+                Math.addExact(current, delta)
+            } catch (error: ArithmeticException) {
+                throw IllegalArgumentException("Score is outside the supported range", error)
+            }
+        }
     }
 
     fun renamePlayer(playerId: String, name: String) {
@@ -108,6 +128,19 @@ class ScoreStore(
 
     private fun updateGame(game: Game) {
         commit(state.copy(games = state.games.map { if (it.id == game.id) game else it }))
+    }
+
+    private fun changeCompletedRoundPoints(roundId: String, playerId: String, change: (Long) -> Long) {
+        val game = editableGame()
+        val index = game.rounds.indexOfFirst { it.id == roundId }
+        require(index in 0 until game.rounds.lastIndex) { "Choose a completed round" }
+        val round = game.rounds[index]
+        val current = requireNotNull(round.points[playerId]) { "Unknown player" }
+        val updated = change(current)
+        if (updated == current) return
+        val rounds = game.rounds.toMutableList()
+        rounds[index] = round.copy(points = round.points + (playerId to updated))
+        updateGame(game.copy(rounds = rounds))
     }
 
     private fun editableGame(): Game {

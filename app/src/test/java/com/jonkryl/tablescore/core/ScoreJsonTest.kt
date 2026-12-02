@@ -53,6 +53,40 @@ class ScoreJsonTest {
         expectThrows<IOException> { ScoreJson.decode(root.toString()) }
     }
 
+    @Test
+    fun existingVersionOneSaveWithoutARuleRetainsItsHigherScoreWinner() {
+        val fixture = """
+            {"version":1,"state":{"activeGameId":"g","games":[{"id":"g","startedAt":"100","finishedAt":"200",
+             "players":[{"id":"a","name":"A"},{"id":"b","name":"B"}],
+             "rounds":[{"id":"r","number":1,"points":{"a":"-15","b":"-22"}}]}]},"undo":null}
+        """.trimIndent()
+        val saved = ScoreJson.decode(fixture)
+        val game = saved.state.activeGame!!
+        assertEquals(WinRule(), game.rule)
+        assertFalse(game.hasReachedTarget)
+        assertEquals(listOf("a"), game.winnerIds)
+        assertEquals(saved, ScoreJson.decode(ScoreJson.encode(saved)))
+    }
+
+    @Test
+    fun correctionAndSignedLimitsRoundTripInBothCurrentAndUndoStates() {
+        val persistence = JsonPersistence()
+        val store = ScoreStore(persistence)
+        val game = store.newGame(listOf("A", "B"), rule = WinRule(WinDirection.LOWER, Long.MIN_VALUE))
+        val player = game.players.first()
+        store.addPoints(player.id, -100)
+        store.nextRound()
+        val previous = store.state
+        store.correctRoundPoints(game.currentRound.id, player.id, Long.MIN_VALUE)
+        val reopened = ScoreStore(persistence)
+        assertEquals(store.state, reopened.state)
+        assertEquals(WinRule(WinDirection.LOWER, Long.MIN_VALUE), reopened.activeGame!!.rule)
+        assertTrue(reopened.activeGame!!.hasReachedTarget)
+        assertTrue(reopened.undo())
+        assertEquals(previous, reopened.state)
+        assertFalse(reopened.activeGame!!.hasReachedTarget)
+    }
+
     private class JsonPersistence : ScorePersistence {
         var json: String? = null
         override fun load(): ScoreSnapshot? = json?.let(ScoreJson::decode)

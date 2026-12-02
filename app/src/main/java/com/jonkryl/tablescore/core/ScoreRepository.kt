@@ -37,8 +37,12 @@ class ScoreRepository(context: Context) {
     val activeGame: Game? get() = store.activeGame
     val canUndo: Boolean get() = store.canUndo
 
-    fun newGame(names: List<String>, finishCurrent: Boolean = false): Game = store.newGame(names, finishCurrent)
+    fun newGame(names: List<String>, finishCurrent: Boolean = false, rule: WinRule = WinRule()): Game =
+        store.newGame(names, finishCurrent, rule)
+    fun rematch(gameId: String, finishCurrent: Boolean = false): Game = store.rematch(gameId, finishCurrent)
     fun addPoints(playerId: String, delta: Long) = store.addPoints(playerId, delta)
+    fun correctRoundPoints(roundId: String, playerId: String, points: Long) = store.correctRoundPoints(roundId, playerId, points)
+    fun adjustRoundPoints(roundId: String, playerId: String, delta: Long) = store.adjustRoundPoints(roundId, playerId, delta)
     fun renamePlayer(playerId: String, name: String) = store.renamePlayer(playerId, name)
     fun nextRound() = store.nextRound()
     fun finishGame() = store.finishGame()

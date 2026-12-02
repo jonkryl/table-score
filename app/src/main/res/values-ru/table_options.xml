@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="show_table_mode">Крупное табло</string>
+    <string name="exit_table_mode">К начислению</string>
+    <string name="win_rule_title">Правило победы</string>
+    <string name="win_rule_highest">Побеждает наибольший счёт</string>
+    <string name="win_rule_lowest">Побеждает наименьший счёт</string>
+    <string name="win_rule_target_hint">Целевой счёт (необязательно)</string>
+    <string name="win_rule_with_target">%1$s · Цель %2$s</string>
+    <string name="target_reached">Целевой счёт достигнут</string>
+    <string name="target_reached_body">Завершить игру сейчас? Если раунд ещё идёт, можно продолжить начисление.</string>
+    <string name="rematch">Реванш</string>
+    <string name="rematch_confirm_team">Начать новую игру с этим составом?\n\n%1$s</string>
+    <string name="rematch_confirm_current">Текущая игра сохранится в истории. Начать реванш с этим составом?\n\n%1$s</string>
+    <string name="correct_round">Исправить прошлый раунд</string>
+    <string name="correction_player">%1$s · %2$s</string>
+    <string name="correct_round_title">Раунд %1$d · %2$s</string>
+    <string name="correct_exact_value">Новое количество очков за раунд</string>
+</resources>

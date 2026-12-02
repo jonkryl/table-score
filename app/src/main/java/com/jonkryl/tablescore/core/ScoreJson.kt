@@ -39,6 +39,12 @@ object ScoreJson {
                     put("id", game.id)
                     put("startedAt", game.startedAt.toString())
                     put("finishedAt", game.finishedAt?.toString() ?: JSONObject.NULL)
+                    if (game.rule != WinRule()) {
+                        put("winRule", JSONObject().apply {
+                            put("direction", game.rule.direction.name)
+                            put("target", game.rule.target?.toString() ?: JSONObject.NULL)
+                        })
+                    }
                     put("players", JSONArray().apply {
                         game.players.forEach { player ->
                             put(JSONObject().put("id", player.id).put("name", player.name))
@@ -80,9 +86,15 @@ object ScoreJson {
                     },
                     startedAt = game.getString("startedAt").toLong(),
                     finishedAt = if (game.isNull("finishedAt")) null else game.getString("finishedAt").toLong(),
+                    rule = if (game.has("winRule")) decodeRule(game.getJSONObject("winRule")) else WinRule(),
                 )
             },
             activeGameId = if (json.isNull("activeGameId")) null else json.getString("activeGameId"),
         )
     }
+
+    private fun decodeRule(json: JSONObject): WinRule = WinRule(
+        direction = WinDirection.valueOf(json.getString("direction")),
+        target = if (json.isNull("target")) null else json.getString("target").toLong(),
+    )
 }
