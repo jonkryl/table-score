@@ -72,4 +72,6 @@
     <string name="no_browser">No browser is available to open the policy.</string>
     <string name="accessibility_board">Scoreboard</string>
     <string name="ad_area">Advertisement</string>
+    <string name="history_search_player">Search by player name</string>
+    <string name="history_no_matches">No games match this name.</string>
 </resources>

@@ -72,4 +72,6 @@
     <string name="no_browser">Нет браузера для открытия политики.</string>
     <string name="accessibility_board">Табло счёта</string>
     <string name="ad_area">Реклама</string>
+    <string name="history_search_player">Поиск по имени игрока</string>
+    <string name="history_no_matches">Игры с таким именем не найдены.</string>
 </resources>

@@ -604,25 +604,46 @@ class MainActivity : Activity() {
             return
         }
         lateinit var historyDialog: AlertDialog
-        val list = column().apply { setPadding(dp(16), dp(8), dp(16), dp(8)) }
-        games.forEach { game ->
-            val summary = buildString {
-                append(getString(R.string.game_date, date(game.startedAt)))
-                append('\n')
-                append(if (game.isFinished) winnerText(game) else getString(R.string.live_results))
-                append('\n')
-                append(game.players.joinToString(" · ") { "${it.name}: ${game.total(it.id)}" })
-            }
-            list.addView(button(summary, View.NO_ID, Color.WHITE, ink).apply {
-                textSize = 14f
-                maxLines = 4
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(12), dp(12), dp(12))
-                setOnClickListener { historyDialog.dismiss(); showGameDetails(game) }
-            }, matchWrap().apply { bottomMargin = dp(8) })
+        val panel = column().apply { setPadding(dp(16), dp(8), dp(16), dp(8)) }
+        val search = EditText(this).apply {
+            setSingleLine()
+            setHint(R.string.history_search_player)
         }
+        val list = column()
+        val results = ScrollView(this).apply { addView(list) }
+        panel.addView(search, matchWrap())
+        panel.addView(results, matchWrap())
+        fun renderResults(query: String) {
+            list.removeAllViews()
+            val matches = games.filter { game -> query.isBlank() || game.players.any { it.name.contains(query, ignoreCase = true) } }
+            if (matches.isEmpty()) list.addView(TextView(this).apply { setText(R.string.history_no_matches) })
+            matches.forEach { game ->
+                val summary = buildString {
+                    appendLine(getString(R.string.game_date, date(game.startedAt)))
+                    appendLine(if (game.isFinished) winnerText(game) else getString(R.string.live_results))
+                    append(game.players.joinToString(" · ") { "${it.name}: ${game.total(it.id)}" })
+                }
+                list.addView(button(summary, View.NO_ID, Color.WHITE, ink).apply {
+                    textSize = 14f
+                    maxLines = 4
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    setOnClickListener { historyDialog.dismiss(); showGameDetails(game) }
+                }, matchWrap().apply { bottomMargin = dp(8) })
+            }
+            results.scrollTo(0, 0)
+        }
+        renderResults("")
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(text: Editable?) {
+                renderResults(text?.toString()?.trim().orEmpty())
+            }
+        })
         historyDialog = AlertDialog.Builder(this).setTitle(R.string.history_title)
-            .setView(ScrollView(this).apply { addView(list) }).setPositiveButton(R.string.close, null).create()
+            .setView(panel).setPositiveButton(R.string.close, null).create()
+        historyDialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         historyDialog.show()
     }
 
